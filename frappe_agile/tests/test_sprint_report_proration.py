@@ -25,6 +25,8 @@ commits part-way through, so a rollback leaves records behind.
 
 from __future__ import annotations
 
+import unittest
+
 import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, flt, getdate
@@ -73,6 +75,8 @@ BA_VELOCITY = 100.0
 class TestSprintReportProration(FrappeTestCase):
 	@classmethod
 	def setUpClass(cls):
+		if "hrms" not in frappe.get_installed_apps():
+			raise unittest.SkipTest("needs HRMS")
 		super().setUpClass()
 		cls._cleanup()
 		cls._make_holiday_list()
