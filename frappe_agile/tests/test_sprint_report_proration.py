@@ -80,7 +80,7 @@ class TestSprintReportProration(FrappeTestCase):
 		super().setUpClass()
 		# Employees need a Department and a default Company, which only exist
 		# once the ERPNext setup wizard has run on the site.
-		if not frappe.db.exists("Department", {}) or not frappe.db.get_single_value(
+		if not frappe.db.count("Department") or not frappe.db.get_single_value(
 			"Global Defaults", "default_company"
 		):
 			raise unittest.SkipTest("needs a site set up with a Company and Departments")
