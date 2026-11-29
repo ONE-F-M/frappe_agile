@@ -25,6 +25,8 @@ commits part-way through, so a rollback leaves records behind.
 
 from __future__ import annotations
 
+import unittest
+
 import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, flt, getdate
@@ -73,7 +75,15 @@ BA_VELOCITY = 100.0
 class TestSprintReportProration(FrappeTestCase):
 	@classmethod
 	def setUpClass(cls):
+		if "hrms" not in frappe.get_installed_apps():
+			raise unittest.SkipTest("needs HRMS")
 		super().setUpClass()
+		# Employees need a Department and a default Company, which only exist
+		# once the ERPNext setup wizard has run on the site.
+		if not frappe.db.count("Department") or not frappe.db.get_single_value(
+			"Global Defaults", "default_company"
+		):
+			raise unittest.SkipTest("needs a site set up with a Company and Departments")
 		cls._cleanup()
 		cls._make_holiday_list()
 		cls._make_leave_types()

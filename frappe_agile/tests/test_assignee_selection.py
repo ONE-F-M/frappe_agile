@@ -69,7 +69,7 @@ class TestAssigneeSelection(FrappeTestCase):
 			frappe.delete_doc("Project", name, force=True, ignore_permissions=True)
 		project = frappe.get_doc({"doctype": "Project", "project_name": name})
 		for email in users:
-			project.append("users", {"user": email})
+			project.append("users", {"user": email, "welcome_email_sent": 1})
 		project.insert(ignore_permissions=True)
 		return project.name
 

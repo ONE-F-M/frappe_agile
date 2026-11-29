@@ -1,5 +1,6 @@
 import json
 import frappe
+from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 from frappe_agile.setup.workflow import create_workflows, delete_workflows
 from frappe_agile.setup.assignment_rule import create_assignment_rules, delete_assignment_rules
 from frappe_agile.setup.server_script import create_server_scripts, delete_server_scripts
@@ -141,6 +142,63 @@ def delete_backlog_list_filter():
 		frappe.delete_doc("List Filter", f.name, ignore_permissions=True, force=True)
 
 
+def create_project_fields():
+	"""Create the Project custom fields and the SCRUM Project Project Type that
+	frappe_agile uses. Anything that already exists (e.g. created by one_fm) is
+	left alone so no record is duplicated."""
+	scrum_only = "eval:doc.type=='SCRUM'"
+	wanted = {
+		"Project Type": [
+			{
+				"fieldname": "type",
+				"fieldtype": "Select",
+				"label": "Type",
+				"options": "\nSCRUM\nPersonal\nActive Repetitive",
+				"insert_after": "project_type",
+			},
+		],
+		"Project": [
+			{
+				"fieldname": "type",
+				"fieldtype": "Data",
+				"label": "Type",
+				"fetch_from": "project_type.type",
+				"insert_after": "project_type",
+			},
+			{
+				"fieldname": "custom_sprint_prefix",
+				"fieldtype": "Data",
+				"label": "Sprint Prefix",
+				"insert_after": "type",
+				"depends_on": scrum_only,
+				"mandatory_depends_on": scrum_only,
+			},
+			{
+				"fieldname": "custom_show_in_roadmap",
+				"fieldtype": "Select",
+				"label": "Show in Roadmap",
+				"options": "\nYes\nNo",
+				"insert_after": "custom_sprint_prefix",
+				"depends_on": scrum_only,
+				"mandatory_depends_on": scrum_only,
+			},
+		],
+	}
+
+	missing = {}
+	for dt, fields in wanted.items():
+		for field in fields:
+			if not frappe.db.exists("Custom Field", {"dt": dt, "fieldname": field["fieldname"]}):
+				missing.setdefault(dt, []).append(field)
+	if missing:
+		create_custom_fields(missing)
+
+	if not frappe.db.exists("Project Type", "SCRUM Project"):
+		frappe.get_doc(
+			{"doctype": "Project Type", "project_type": "SCRUM Project", "type": "SCRUM"}
+		).insert(ignore_permissions=True)
+
+
 def after_install():
 	create_roles()
 	create_workflows()
@@ -149,6 +207,7 @@ def after_install():
 	create_list_filters()
 	create_sprint_board_kanban()
 	create_list_view_settings()
+	create_project_fields()
 	frappe.db.commit()
 
 def before_uninstall():

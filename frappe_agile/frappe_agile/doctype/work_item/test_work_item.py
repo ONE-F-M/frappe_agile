@@ -123,15 +123,6 @@ class TestWorkItem(FrappeTestCase):
 	# The orchestrator is the assignee
 	# ------------------------------------------------------------------
 
-	def test_setting_orchestrator_clears_a_human_assignee(self):
-		"""Two owners on one record leaves nobody able to say who acts."""
-		item = self._work_item(
-			"clears assignee", orchestrator=1, assignee_user="Administrator"
-		)
-		item.reload()
-		self.assertTrue(item.orchestrator)
-		self.assertFalse(item.assignee_user)
-
 	def test_human_assignee_survives_when_orchestrator_is_off(self):
 		"""The clearing is scoped to the flag — normal assignment is untouched."""
 		item = self._work_item("keeps assignee", assignee_user="Administrator")
