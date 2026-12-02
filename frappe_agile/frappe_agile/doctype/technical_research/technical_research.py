@@ -17,6 +17,15 @@ class TechnicalResearch(Document):
 		if not rows:
 			return
 
+		reporter = frappe.db.get_single_value("Frappe Agile Settings", "research_work_item_reporter")
+		if not reporter:
+			frappe.throw(
+				_(
+					"Set Research Work Item Reporter in Frappe Agile Settings before approving "
+					"research that creates Work Items."
+				)
+			)
+
 		sprint = get_or_create_target_sprint(self._researched_sprint())
 		project = frappe.db.get_value("Sprint", sprint, "project")
 
@@ -27,7 +36,7 @@ class TechnicalResearch(Document):
 					"work_item_type": row.work_item_type,
 					"title": row.title,
 					"description": row.description,
-					"assignee_user": self.assignee,
+					"reporter_user": reporter,
 					"sprint": sprint,
 					"project": project,
 				}
