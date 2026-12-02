@@ -556,7 +556,7 @@ class TestRoadmapBoard(FrappeTestCase):
 		start = align_to_sprint_start(getdate())
 		other = _other_user()
 		project = frappe.get_doc("Project", self.projects["OPEN"])
-		project.append("users", {"user": other})
+		project.append("users", {"user": other, "welcome_email_sent": 1})
 		project.save()
 		self._make_work_item(
 			f"{TEST_PREFIX} mine", self._make_sprint("OPEN", start), assignee_user="Administrator"

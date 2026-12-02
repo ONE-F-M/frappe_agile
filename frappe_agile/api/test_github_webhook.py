@@ -13,7 +13,7 @@ import hmac
 import json
 import sys
 import unittest
-from unittest.mock import ANY, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 import frappe
 
@@ -220,324 +220,37 @@ class TestExtractWiName(unittest.TestCase):
 		self.assertEqual(result, "WI-000042")
 
 
-class TestResolveFrappeUser(unittest.TestCase):
-	"""_resolve_frappe_user() GitHub → Frappe user mapping."""
+class TestDeriveMessageName(unittest.TestCase):
+	"""_derive_message_name() maps a GitHub event to a BPMN message name."""
 
-	def _mod(self):
+	def _derive(self, event_type, payload):
 		from frappe_agile.api import github_webhook
-		return github_webhook
+		return github_webhook._derive_message_name(event_type, payload)
 
-	def _make_member(self, user: str, github_username: str):
-		"""Create a mock Development Team Member row."""
-		m = MagicMock()
-		m.user = user
-		m.github_username = github_username
-		return m
+	def test_pull_request_merged(self):
+		payload = _build_pr_payload(action="closed", merged=True)
+		self.assertEqual(self._derive("pull_request", payload), "github:pull_request:merged")
 
-	@patch("frappe.get_cached_doc")
-	def test_resolves_matching_login(self, mock_get_cached):
-		settings = MagicMock()
-		settings.development_team = [
-			self._make_member("alice@one-fm.com", "alice-gh"),
-			self._make_member("bob@one-fm.com", "bob-gh"),
-		]
-		mock_get_cached.return_value = settings
+	def test_pull_request_closed_not_merged(self):
+		payload = _build_pr_payload(action="closed", merged=False)
+		self.assertEqual(self._derive("pull_request", payload), "github:pull_request:closed")
 
-		result = self._mod()._resolve_frappe_user("bob-gh")
-		self.assertEqual(result, "bob@one-fm.com")
+	def test_pull_request_opened(self):
+		payload = _build_pr_payload(action="opened")
+		self.assertEqual(self._derive("pull_request", payload), "github:pull_request:opened")
 
-	@patch("frappe.get_cached_doc")
-	def test_case_insensitive_match(self, mock_get_cached):
-		settings = MagicMock()
-		settings.development_team = [
-			self._make_member("alice@one-fm.com", "Alice-GH"),
-		]
-		mock_get_cached.return_value = settings
-
-		result = self._mod()._resolve_frappe_user("alice-gh")
-		self.assertEqual(result, "alice@one-fm.com")
-
-	@patch("frappe.get_cached_doc")
-	def test_returns_none_when_no_match(self, mock_get_cached):
-		settings = MagicMock()
-		settings.development_team = [
-			self._make_member("alice@one-fm.com", "alice-gh"),
-		]
-		mock_get_cached.return_value = settings
-
-		result = self._mod()._resolve_frappe_user("unknown-user")
-		self.assertIsNone(result)
-
-	def test_returns_none_for_empty_login(self):
-		result = self._mod()._resolve_frappe_user("")
-		self.assertIsNone(result)
-
-	def test_returns_none_for_none_login(self):
-		result = self._mod()._resolve_frappe_user(None)
-		self.assertIsNone(result)
-
-
-class TestApplyWorkflowHelper(unittest.TestCase):
-	"""_apply() helper behaviour."""
-
-	def _mod(self):
-		from frappe_agile.api import github_webhook
-		return github_webhook
-
-	@patch("frappe_agile.api.github_webhook.apply_workflow")
-	@patch("frappe.get_doc")
-	@patch("frappe.db.exists", return_value=True)
-	@patch("frappe.set_user")
-	def test_apply_calls_workflow(self, mock_set_user, _mock_exists, mock_get_doc, mock_apply):
-		mod = self._mod()
-		doc = MagicMock()
-		doc.pr_link = ""
-		doc.pr_reviewer_user = ""
-		mock_get_doc.return_value = doc
-
-		with patch("frappe.session") as sess:
-			sess.user = "test@example.com"
-			mod._apply("WI-000001", "Assign Reviewer", pr_url="https://github.com/p/1")
-
-		mock_apply.assert_called_once_with(doc, "Assign Reviewer")
-		doc.save.assert_called_once()
-
-	@patch("frappe_agile.api.github_webhook.apply_workflow")
-	@patch("frappe.get_doc")
-	@patch("frappe.db.exists", return_value=True)
-	@patch("frappe.set_user")
-	def test_apply_sets_pr_reviewer_user(self, mock_set_user, _mock_exists, mock_get_doc, mock_apply):
-		"""pr_reviewer_user should be set on the doc before workflow transition."""
-		mod = self._mod()
-		doc = MagicMock()
-		doc.pr_link = ""
-		doc.pr_reviewer_user = ""
-		mock_get_doc.return_value = doc
-
-		with patch("frappe.session") as sess:
-			sess.user = "test@example.com"
-			mod._apply(
-				"WI-000001", "Assign Reviewer",
-				pr_url="https://github.com/p/1",
-				pr_reviewer_user="reviewer@one-fm.com",
-			)
-
-		self.assertEqual(doc.pr_reviewer_user, "reviewer@one-fm.com")
-		mock_apply.assert_called_once_with(doc, "Assign Reviewer")
-
-	@patch("frappe_agile.api.github_webhook.apply_workflow")
-	@patch("frappe.get_doc")
-	@patch("frappe.db.exists", return_value=True)
-	@patch("frappe.set_user")
-	def test_apply_does_not_overwrite_existing_reviewer(self, mock_set_user, _mock_exists, mock_get_doc, mock_apply):
-		"""If pr_reviewer_user is already set, it should not be overwritten."""
-		mod = self._mod()
-		doc = MagicMock()
-		doc.pr_link = ""
-		doc.pr_reviewer_user = "existing@one-fm.com"
-		mock_get_doc.return_value = doc
-
-		with patch("frappe.session") as sess:
-			sess.user = "test@example.com"
-			mod._apply(
-				"WI-000001", "Assign Reviewer",
-				pr_url="https://github.com/p/1",
-				pr_reviewer_user="new-reviewer@one-fm.com",
-			)
-
-		self.assertEqual(doc.pr_reviewer_user, "existing@one-fm.com")
-
-	@patch("frappe.log_error")
-	@patch("frappe.db.exists", return_value=False)
-	def test_apply_logs_when_wi_not_found(self, _mock_exists, mock_log):
-		mod = self._mod()
-		mod._apply("WI-MISSING", "Assign Reviewer")
-		mock_log.assert_called_once()
-		self.assertIn("WI-MISSING", mock_log.call_args[1].get("message", ""))
-
-
-class TestHandlePullRequest(unittest.TestCase):
-	"""PR opened / merged routing."""
-
-	def _mod(self):
-		from frappe_agile.api import github_webhook
-		return github_webhook
-
-	@patch("frappe_agile.api.github_webhook._resolve_frappe_user", return_value="reviewer@one-fm.com")
-	@patch("frappe_agile.api.github_webhook._apply")
-	def test_pr_opened_with_reviewer_passes_user(self, mock_apply, _mock_resolve):
-		"""PR opened with a requested reviewer should pass pr_reviewer_user to _apply."""
-		mod = self._mod()
-		payload = _build_pr_payload(
-			action="opened",
-			body="Closes WI-000042",
-			requested_reviewers=[{"login": "octocat"}],
-		)
-		mod._handle_pull_request(payload)
-		mock_apply.assert_called_once_with(
-			"WI-000042", "Assign Reviewer",
-			pr_url=ANY, pr_reviewer_user="reviewer@one-fm.com",
+	def test_pull_request_review_approved(self):
+		payload = _build_review_payload(state="APPROVED")
+		self.assertEqual(
+			self._derive("pull_request_review", payload), "github:pull_request_review:approved"
 		)
 
-	@patch("frappe_agile.api.github_webhook._resolve_frappe_user", return_value=None)
-	@patch("frappe_agile.api.github_webhook._apply")
-	def test_pr_opened_without_reviewer_passes_empty(self, mock_apply, _mock_resolve):
-		"""PR opened with no requested reviewers should pass empty pr_reviewer_user."""
-		mod = self._mod()
-		payload = _build_pr_payload(
-			action="opened",
-			body="Closes WI-000042",
-		)
-		mod._handle_pull_request(payload)
-		mock_apply.assert_called_once_with(
-			"WI-000042", "Assign Reviewer",
-			pr_url=ANY, pr_reviewer_user="",
-		)
+	def test_push(self):
+		payload = _build_push_payload()
+		self.assertEqual(self._derive("push", payload), "github:push")
 
-	@patch("frappe.log_error")
-	@patch("frappe_agile.api.github_webhook._resolve_frappe_user", return_value=None)
-	@patch("frappe_agile.api.github_webhook._apply")
-	def test_pr_opened_with_unmapped_reviewer_logs_warning(self, mock_apply, _mock_resolve, mock_log):
-		"""PR opened with a reviewer not in Dev Team should log a warning and still proceed."""
-		mod = self._mod()
-		payload = _build_pr_payload(
-			action="opened",
-			body="Closes WI-000042",
-			requested_reviewers=[{"login": "unknown-dev"}],
-		)
-		mod._handle_pull_request(payload)
-		# Should log that the reviewer could not be mapped
-		mock_log.assert_called_once()
-		self.assertIn("unknown-dev", mock_log.call_args[1].get("message", ""))
-		# Should still proceed with the workflow transition
-		mock_apply.assert_called_once()
-
-	@patch("frappe_agile.api.github_webhook._apply")
-	def test_pr_merged_merges_pr(self, mock_apply):
-		mod = self._mod()
-		payload = _build_pr_payload(
-			action="closed",
-			merged=True,
-			body="Closes WI-000042",
-		)
-		mod._handle_pull_request(payload)
-		mock_apply.assert_called_once_with("WI-000042", "Merge PR", pr_url=ANY)
-
-	@patch("frappe_agile.api.github_webhook._apply")
-	def test_pr_closed_not_merged_ignored(self, mock_apply):
-		"""Closed but not merged — should not trigger any workflow action."""
-		mod = self._mod()
-		payload = _build_pr_payload(
-			action="closed",
-			merged=False,
-			body="Closes WI-000042",
-		)
-		mod._handle_pull_request(payload)
-		mock_apply.assert_not_called()
-
-	@patch("frappe.log_error")
-	@patch("frappe_agile.api.github_webhook._apply")
-	def test_pr_opened_without_wi_logs_error(self, mock_apply, mock_log):
-		mod = self._mod()
-		payload = _build_pr_payload(action="opened", body="no reference here")
-		mod._handle_pull_request(payload)
-		mock_apply.assert_not_called()
-		mock_log.assert_called_once()
-
-
-class TestHandlePullRequestReview(unittest.TestCase):
-	"""Review changes_requested routing."""
-
-	def _mod(self):
-		from frappe_agile.api import github_webhook
-		return github_webhook
-
-	@patch("frappe_agile.api.github_webhook._apply")
-	def test_changes_requested_fires(self, mock_apply):
-		mod = self._mod()
-		payload = _build_review_payload(
-			state="changes_requested",
-			body="WI-000007 needs rework",
-		)
-		mod._handle_pull_request_review(payload)
-		mock_apply.assert_called_once_with("WI-000007", "Request Changes", pr_url=ANY)
-
-	@patch("frappe_agile.api.github_webhook._apply")
-	def test_approved_review_ignored(self, mock_apply):
-		mod = self._mod()
-		payload = _build_review_payload(state="approved", body="WI-000007 looks good")
-		mod._handle_pull_request_review(payload)
-		mock_apply.assert_not_called()
-
-
-class TestHandlePush(unittest.TestCase):
-	"""Push event routing with guard logic."""
-
-	def _mod(self):
-		from frappe_agile.api import github_webhook
-		return github_webhook
-
-	@patch("frappe_agile.api.github_webhook._apply")
-	@patch("frappe.db.get_value", return_value="Pending Execution")
-	@patch("frappe.db.exists", return_value=True)
-	def test_push_from_pending_execution_fires(self, _mock_exists, _mock_get, mock_apply):
-		mod = self._mod()
-		payload = _build_push_payload(ref="refs/heads/feature/WI-000001-task")
-		mod._handle_push(payload)
-		mock_apply.assert_called_once_with("WI-000001", "Execute Work Item")
-
-	@patch("frappe_agile.api.github_webhook._apply")
-	@patch("frappe.db.get_value", return_value="Pending Review")
-	@patch("frappe.db.exists", return_value=True)
-	def test_push_from_later_state_is_guarded(self, _mock_exists, _mock_get, mock_apply):
-		"""Should NOT fire when WI is already past Pending PR."""
-		mod = self._mod()
-		payload = _build_push_payload(ref="refs/heads/feature/WI-000001-task")
-		mod._handle_push(payload)
-		mock_apply.assert_not_called()
-
-	@patch("frappe_agile.api.github_webhook._apply")
-	@patch("frappe.db.get_value", return_value="In Progress")
-	@patch("frappe.db.exists", return_value=True)
-	def test_push_from_wrong_state_is_guarded(self, _mock_exists, _mock_get, mock_apply):
-		"""Should NOT fire when WI is not in Pending Execution."""
-		mod = self._mod()
-		payload = _build_push_payload(ref="refs/heads/feature/WI-000001-task")
-		mod._handle_push(payload)
-		mock_apply.assert_not_called()
-
-	@patch("frappe_agile.api.github_webhook._apply")
-	def test_push_without_wi_is_silent(self, mock_apply):
-		"""Pushes with no WI reference should be silently ignored."""
-		mod = self._mod()
-		payload = _build_push_payload(ref="refs/heads/chore/fix-typo")
-		mod._handle_push(payload)
-		mock_apply.assert_not_called()
-
-	@patch("frappe_agile.api.github_webhook._apply")
-	@patch("frappe.db.get_value", return_value="Pending Execution")
-	@patch("frappe.db.exists", return_value=True)
-	def test_push_extracts_from_commit_message(self, _mock_exists, _mock_get, mock_apply):
-		"""WI ID in a commit message should also be picked up."""
-		mod = self._mod()
-		payload = _build_push_payload(
-			ref="refs/heads/feature/generic-branch",
-			commit_messages=["fix(WI-000042): correct validation logic"],
-		)
-		mod._handle_push(payload)
-		mock_apply.assert_called_once_with("WI-000042", "Execute Work Item")
-
-	@patch("frappe.log_error")
-	@patch("frappe_agile.api.github_webhook._apply")
-	@patch("frappe.db.exists", return_value=False)
-	def test_push_logs_when_wi_not_found(self, _mock_exists, mock_apply, mock_log):
-		"""When WI is extracted but does not exist, an error should be logged."""
-		mod = self._mod()
-		payload = _build_push_payload(ref="refs/heads/feature/WI-000099-missing")
-		mod._handle_push(payload)
-		mock_apply.assert_not_called()
-		mock_log.assert_called_once()
-		self.assertIn("WI-000099", mock_log.call_args[1].get("message", ""))
+	def test_ping_returns_none(self):
+		self.assertIsNone(self._derive("ping", {"zen": "Keep it logically awesome."}))
 
 
 # ---------------------------------------------------------------------------

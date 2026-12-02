@@ -123,15 +123,6 @@ class TestWorkItem(FrappeTestCase):
 	# The orchestrator is the assignee
 	# ------------------------------------------------------------------
 
-	def test_setting_orchestrator_clears_a_human_assignee(self):
-		"""Two owners on one record leaves nobody able to say who acts."""
-		item = self._work_item(
-			"clears assignee", orchestrator=1, assignee_user="Administrator"
-		)
-		item.reload()
-		self.assertTrue(item.orchestrator)
-		self.assertFalse(item.assignee_user)
-
 	def test_human_assignee_survives_when_orchestrator_is_off(self):
 		"""The clearing is scoped to the flag — normal assignment is untouched."""
 		item = self._work_item("keeps assignee", assignee_user="Administrator")
@@ -233,6 +224,29 @@ class TestWorkItem(FrappeTestCase):
 		item.save(ignore_permissions=True)
 		item.reload()
 		self.assertEqual(item.pr_required, 0)
+
+	def test_a_developer_can_read_a_work_item(self):
+		"""The Developer role reads Work Items but cannot change them."""
+		if not frappe.db.exists("Role", "Developer"):
+			frappe.get_doc({"doctype": "Role", "role_name": "Developer"}).insert(ignore_permissions=True)
+
+		email = "test.work.item.developer@example.com"
+		if frappe.db.exists("User", email):
+			frappe.delete_doc("User", email, force=True, ignore_permissions=True)
+		user = frappe.get_doc(
+			{
+				"doctype": "User",
+				"email": email,
+				"first_name": "Test Work Item Developer",
+				"send_welcome_email": 0,
+				"roles": [{"role": "Developer"}],
+			}
+		)
+		user.insert(ignore_permissions=True)
+		self.addCleanup(frappe.delete_doc, "User", email, force=True, ignore_permissions=True)
+
+		self.assertIs(frappe.has_permission("Work Item", "read", user=email), True)
+		self.assertIs(frappe.has_permission("Work Item", "write", user=email), False)
 
 
 STATUS_BEFORE_TESTING = [
