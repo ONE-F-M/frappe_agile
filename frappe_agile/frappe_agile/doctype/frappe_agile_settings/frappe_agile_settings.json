@@ -10,6 +10,7 @@
   "development_team",
   "ba_velocity",
   "developer_velocity",
+  "research_work_item_reporter",
   "roadmap_section",
   "backlog_status"
  ],
@@ -47,6 +48,13 @@
    "fieldname": "developer_velocity",
    "fieldtype": "Float",
    "label": "Developer Velocity"
+  },
+  {
+   "description": "Reporter set on the Work Items created when a Technical Research is approved.",
+   "fieldname": "research_work_item_reporter",
+   "fieldtype": "Link",
+   "label": "Research Work Item Reporter",
+   "options": "User"
   },
   {
    "fieldname": "roadmap_section",
