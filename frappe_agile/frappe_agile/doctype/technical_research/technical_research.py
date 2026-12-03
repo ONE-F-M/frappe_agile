@@ -9,6 +9,13 @@ from frappe_agile.frappe_agile.doctype.sprint.sprint import get_or_create_target
 
 
 class TechnicalResearch(Document):
+	def validate(self):
+		if self.create_work_items == "Yes" and not self.get("work_item"):
+			frappe.throw(
+				_("Add at least one Work Item to create, or set Create Work Items to No."),
+				title=_("No Work Items"),
+			)
+
 	def on_submit(self):
 		if self.create_work_items != "Yes":
 			return

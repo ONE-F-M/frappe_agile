@@ -157,6 +157,14 @@ class TestTechnicalResearch(FrappeTestCase):
 		with self.assertRaises(frappe.MandatoryError):
 			make_technical_research().insert()
 
-	def test_work_item_table_is_mandatory_when_creating_work_items(self):
+	def test_work_item_table_is_required_when_creating_work_items(self):
 		field = frappe.get_meta("Technical Research").get_field("work_item")
 		self.assertEqual(field.mandatory_depends_on, 'eval: doc.create_work_items == "Yes"')
+
+		with self.assertRaises(frappe.ValidationError):
+			make_technical_research(source_work_item=self.source_work_item.name, work_item=[]).insert()
+
+		for value in ("No", ""):
+			make_technical_research(
+				source_work_item=self.source_work_item.name, create_work_items=value, work_item=[]
+			).insert()
