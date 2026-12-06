@@ -15,8 +15,10 @@ SCRIPT_NAME = "Create Technical Research"
 
 
 class TestCreateTechnicalResearch(FrappeTestCase):
-	def _run(self, existing):
-		doc = frappe._dict(name="WI-TEST", title="Topic", assignee_user="a@example.com", description="")
+	def _run(self, existing, description=""):
+		doc = frappe._dict(
+			name="WI-TEST", title="Topic", assignee_user="a@example.com", description=description
+		)
 		new_doc = MagicMock()
 		script = get_server_script_json_file(FILE)["script"]
 		with (
@@ -35,6 +37,14 @@ class TestCreateTechnicalResearch(FrappeTestCase):
 		_, new_doc = self._run(None)
 		new_doc.assert_called_once_with("Technical Research")
 		new_doc.return_value.insert.assert_called_once()
+
+	def test_the_new_doc_carries_title_assignee_source_and_summary(self):
+		_, new_doc = self._run(None, description="<p>Some details</p>")
+		technical_research = new_doc.return_value
+		self.assertEqual(technical_research.title, "Topic")
+		self.assertEqual(technical_research.assignee, "a@example.com")
+		self.assertEqual(technical_research.source_work_item, "WI-TEST")
+		self.assertEqual(technical_research.summary, "Some details")
 
 	def test_the_patch_brings_the_site_record_to_the_json_script(self):
 		frappe.db.set_value("Server Script", SCRIPT_NAME, "script", "pass")
