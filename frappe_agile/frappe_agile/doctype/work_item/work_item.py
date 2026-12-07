@@ -260,8 +260,6 @@ def run_orchestrator_again(work_item: str) -> dict:
 	work_item_doc.check_permission("read")
 	if frappe.session.user not in (work_item_doc.assignee_user, work_item_doc.reporter_user):
 		frappe.throw(_("Only the assignee or the reporter can run the Orchestrator again."), frappe.PermissionError)
-	if not work_item_doc.orchestrator:
-		frappe.throw(_("This Work Item is not handled by the Orchestrator."))
 
 	instances = frappe.get_list(
 		"BPMN Process Instance",
@@ -284,6 +282,8 @@ def run_orchestrator_again(work_item: str) -> dict:
 	if instances:
 		from processa.api.instances import send_message
 
+		# A hand-back clears the flag; the run that starts now belongs to the Orchestrator again.
+		work_item_doc.db_set("orchestrator", 1)
 		result = send_message("work_item:run_again", instance_name=instances[0].name)
 		if result.get("caught"):
 			return result

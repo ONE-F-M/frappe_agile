@@ -302,12 +302,11 @@ class TestWorkItem(FrappeTestCase):
 		send.assert_not_called()
 		retry.assert_not_called()
 
-	def test_run_again_refuses_an_item_without_the_orchestrator(self):
-		item = self._work_item("run again no orchestrator", assignee_user="Administrator")
-		send, _retry = self._patch_processa([{"name": "inst5", "status": "Active"}], {"caught": True})
-		with self.assertRaises(frappe.ValidationError):
-			run_orchestrator_again(item.name)
-		send.assert_not_called()
+	def test_run_again_puts_a_handed_back_item_back_on_the_orchestrator(self):
+		item = self._work_item("run again handed back", assignee_user="Administrator")
+		self._patch_processa([{"name": "inst5", "status": "Active"}], {"caught": True})
+		run_orchestrator_again(item.name)
+		self.assertEqual(frappe.db.get_value("Work Item", item.name, "orchestrator"), 1)
 
 
 STATUS_BEFORE_TESTING = [
