@@ -123,6 +123,36 @@ frappe.ui.form.on("Work Item", {
 				);
 			});
 		}
+
+		const { status, pr_link, assignee_user, reporter_user } = frm.doc;
+		const isOwner = [assignee_user, reporter_user].includes(frappe.session.user);
+		if (status === "In Progress" && !pr_link && isOwner) {
+			frm.events.add_run_again_button(frm);
+		}
+	},
+
+	add_run_again_button: async function (frm) {
+		const orchestratorRuns = await frappe.db.count("BPMN Process Instance", {
+			filters: {
+				context_doctype: "Work Item",
+				context_docname: frm.doc.name,
+				process_model: ["like", "Orchestrator Agent%"],
+			},
+		});
+		if (orchestratorRuns) {
+			frm.add_custom_button(__("Run Orchestrator Again"), async () => {
+				try {
+					await frappe.xcall(
+						"frappe_agile.frappe_agile.doctype.work_item.work_item.run_orchestrator_again",
+						{ work_item: frm.doc.name }
+					);
+					frappe.show_alert({ message: __("Orchestrator started again"), indicator: "green" });
+					frm.reload_doc();
+				} catch (e) {
+					frm.reload_doc();
+				}
+			});
+		}
 	},
 
 	work_item_type: function (frm) {
