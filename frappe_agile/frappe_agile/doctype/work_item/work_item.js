@@ -123,6 +123,21 @@ frappe.ui.form.on("Work Item", {
 				);
 			});
 		}
+
+		if (frm.doc.orchestrator && !frm.doc.pr_link && !frm.is_new()) {
+			frm.add_custom_button(__("Run Orchestrator Again"), async () => {
+				try {
+					await frappe.xcall(
+						"frappe_agile.frappe_agile.doctype.work_item.work_item.run_orchestrator_again",
+						{ work_item: frm.doc.name }
+					);
+					frappe.show_alert({ message: __("Orchestrator started again"), indicator: "green" });
+					frm.reload_doc();
+				} catch (e) {
+					frm.reload_doc();
+				}
+			});
+		}
 	},
 
 	work_item_type: function (frm) {

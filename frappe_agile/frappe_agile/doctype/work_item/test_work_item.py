@@ -11,6 +11,8 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, today
 
+from frappe_agile.frappe_agile.doctype.work_item.work_item import run_orchestrator_again
+
 TEST_PREFIX = "WIORCH"
 TEST_PROJECT = "Test Work Item Orchestrator Project"
 TITLE_PREFIX = "Test Work Item Orchestrator"
@@ -247,6 +249,65 @@ class TestWorkItem(FrappeTestCase):
 
 		self.assertIs(frappe.has_permission("Work Item", "read", user=email), True)
 		self.assertIs(frappe.has_permission("Work Item", "write", user=email), False)
+
+	# ------------------------------------------------------------------
+	# Run Orchestrator Again
+	# ------------------------------------------------------------------
+
+	def _patch_processa(self, instances, send_result=None):
+		"""Patch the instance lookup and the processa calls for this test; returns the send and retry mocks."""
+		from unittest.mock import patch
+
+		self.enterContext(patch("frappe.get_list", return_value=[frappe._dict(i) for i in instances]))
+		send = self.enterContext(patch("processa.api.instances.send_message", return_value=send_result or {}))
+		retry = self.enterContext(
+			patch("processa.api.instances.retry_failed_step", return_value={"status": "Active"})
+		)
+		return send, retry
+
+	def test_run_again_sends_the_message_to_a_waiting_run(self):
+		item = self._work_item("run again waiting", orchestrator=1, assignee_user="Administrator")
+		send, retry = self._patch_processa([{"name": "inst1", "status": "Active"}], {"caught": True})
+		result = run_orchestrator_again(item.name)
+		send.assert_called_once_with("work_item:run_again", instance_name="inst1")
+		retry.assert_not_called()
+		self.assertTrue(result["caught"])
+
+	def test_run_again_retries_an_errored_run(self):
+		item = self._work_item("run again errored", orchestrator=1, reporter_user="Administrator")
+		send, retry = self._patch_processa([{"name": "inst2", "status": "Errored"}])
+		result = run_orchestrator_again(item.name)
+		self.assertEqual(retry.call_args.args[0], "inst2")
+		send.assert_not_called()
+		self.assertEqual(result["status"], "Active")
+
+	def test_run_again_refuses_when_the_run_is_not_waiting(self):
+		item = self._work_item("run again not waiting", orchestrator=1, assignee_user="Administrator")
+		self._patch_processa([{"name": "inst3", "status": "Active"}], {"caught": False})
+		with self.assertRaises(frappe.ValidationError):
+			run_orchestrator_again(item.name)
+
+	def test_run_again_refuses_when_there_is_no_run(self):
+		item = self._work_item("run again no run", orchestrator=1, assignee_user="Administrator")
+		send, _retry = self._patch_processa([])
+		with self.assertRaises(frappe.ValidationError):
+			run_orchestrator_again(item.name)
+		send.assert_not_called()
+
+	def test_run_again_refuses_a_user_who_is_not_assignee_or_reporter(self):
+		item = self._work_item("run again stranger", orchestrator=1, reporter_user="Guest")
+		send, retry = self._patch_processa([{"name": "inst4", "status": "Active"}], {"caught": True})
+		with self.assertRaises(frappe.PermissionError):
+			run_orchestrator_again(item.name)
+		send.assert_not_called()
+		retry.assert_not_called()
+
+	def test_run_again_refuses_an_item_without_the_orchestrator(self):
+		item = self._work_item("run again no orchestrator", assignee_user="Administrator")
+		send, _retry = self._patch_processa([{"name": "inst5", "status": "Active"}], {"caught": True})
+		with self.assertRaises(frappe.ValidationError):
+			run_orchestrator_again(item.name)
+		send.assert_not_called()
 
 
 STATUS_BEFORE_TESTING = [
