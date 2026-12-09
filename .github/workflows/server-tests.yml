@@ -77,6 +77,7 @@ jobs:
           bench --site test_site install-app processa
           bench --site test_site install-app frappe_agile
           bench --site test_site set-config allow_tests true
+          bench set-config -g server_script_enabled 1
       - name: Run tests
         run: |
           cd ~/frappe-bench

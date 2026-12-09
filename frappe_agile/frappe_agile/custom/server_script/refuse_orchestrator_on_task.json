@@ -1,0 +1,10 @@
+{
+	"doctype": "Server Script",
+	"name": "Work Item - Refuse Orchestrator on Task",
+	"script_type": "DocType Event",
+	"reference_doctype": "Work Item",
+	"doctype_event": "Before Save",
+	"module": "Frappe Agile",
+	"disabled": 0,
+	"script": "if doc.orchestrator and doc.work_item_type == \"Task\":\n\tfrappe.throw(_(\"The Orchestrator cannot run on a Task. Change the type to User Story or Bug, or clear the Orchestrator box.\"))"
+}

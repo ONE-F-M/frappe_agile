@@ -25,6 +25,7 @@ SERVER_SCRIPT_FILES = [
 	"set_pr_reviewer.json",
 	"create_work_items_from_technical_research.json",
 	"notify_user_of_created_work_items.json",
+	"refuse_orchestrator_on_task.json",
 ]
 
 

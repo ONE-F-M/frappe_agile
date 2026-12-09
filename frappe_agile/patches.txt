@@ -20,3 +20,5 @@ frappe_agile.patches.v1.rename_ba_report_to_scrum_master
 frappe_agile.patches.v1.create_find_pr_on_github_script
 frappe_agile.patches.v1.remove_work_item_customizations
 frappe_agile.patches.v1.rename_scrum_master_report_to_business_analyst
+frappe_agile.patches.v1.create_refuse_orchestrator_on_task_script
+frappe_agile.patches.v1.update_create_technical_research_script
