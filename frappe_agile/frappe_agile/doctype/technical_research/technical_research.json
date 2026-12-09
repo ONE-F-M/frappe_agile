@@ -63,7 +63,8 @@
    "fieldtype": "Link",
    "label": "Source Work Item",
    "options": "Work Item",
-   "read_only": 1
+   "read_only": 1,
+   "reqd": 1
   },
   {
    "fieldname": "column_break_ogep",
@@ -194,7 +195,7 @@
    "fieldname": "work_item",
    "fieldtype": "Table",
    "label": "Work Item",
-   "mandatory_depends_on": "eval: doc.create_work_item == \"Yes\"",
+   "mandatory_depends_on": "eval: doc.create_work_items == \"Yes\"",
    "options": "Technical Research Work Item"
   }
  ],
