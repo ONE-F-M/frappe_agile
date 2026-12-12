@@ -197,3 +197,38 @@ function apply_reviewer_filter(frm) {
 		},
 	});
 }
+
+frappe.ui.form.on("Work Item", {
+	refresh(frm) {
+		frm._status_when_loaded = frm.doc.status;
+	},
+
+	before_save(frm) {
+		if (!test_gate_needs_a_reason(frm)) return;
+		frappe.validated = false;
+		frappe.prompt(
+			{
+				fieldname: "reason",
+				fieldtype: "Small Text",
+				label: __("Reason"),
+				reqd: 1,
+			},
+			(values) => {
+				frm.set_value("test_gate_reason", values.reason).then(() => frm.save());
+			},
+			__("Why move this held Work Item to Pending Review?"),
+			__("Move to Pending Review")
+		);
+	},
+});
+
+// In enforce mode a Work Item whose verdict is Fail is held: moving it to Pending Review by hand needs a reason.
+function test_gate_needs_a_reason(frm) {
+	return (
+		frm.doc.__onload?.test_gate_enforced &&
+		frm.doc.test_verdict === "Fail" &&
+		frm.doc.status === "Pending Review" &&
+		frm._status_when_loaded !== "Pending Review" &&
+		!frm.doc.test_gate_reason
+	);
+}

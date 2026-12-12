@@ -44,6 +44,7 @@
   "column_break_testing",
   "test_run",
   "test_head_sha",
+  "test_gate_reason",
   "labels_section",
   "labels",
   "planning_prompt_count",
@@ -295,6 +296,14 @@
    "read_only": 1
   },
   {
+   "fieldname": "test_gate_reason",
+   "fieldtype": "Small Text",
+   "hidden": 1,
+   "label": "Test Gate Reason",
+   "no_copy": 1,
+   "print_hide": 1
+  },
+  {
    "fieldname": "labels_section",
    "fieldtype": "Section Break",
    "label": "AI Feedback",
@@ -396,7 +405,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-11-25 12:00:00.000000",
+ "modified": "2026-12-12 23:05:00.000000",
  "modified_by": "Administrator",
  "module": "Frappe Agile",
  "name": "Work Item",

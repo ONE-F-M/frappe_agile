@@ -114,6 +114,107 @@ class TestWorkItem(FrappeTestCase):
 		self.assertEqual(item.test_verdict, "Pass")
 
 	# ------------------------------------------------------------------
+	# Test gate: in enforce mode a held Work Item needs a reason to move to Pending Review
+	# ------------------------------------------------------------------
+
+	def _set_gate(self, mode):
+		previous = frappe.db.get_single_value("Frappe Agile Settings", "test_gate_mode")
+		frappe.db.set_single_value("Frappe Agile Settings", "test_gate_mode", mode)
+		self.addCleanup(frappe.db.set_single_value, "Frappe Agile Settings", "test_gate_mode", previous or "Observe")
+
+	def _move_to_pending_review(self, item, **fields):
+		item.status = "Pending Review"
+		item.workflow_state = "Pending Review"
+		item.update(fields)
+		item.save()
+		return item
+
+	def _comments(self, item):
+		filters = {"reference_doctype": "Work Item", "reference_name": item.name, "comment_type": "Comment"}
+		return frappe.get_all("Comment", filters, pluck="content")
+
+	def test_in_enforce_mode_a_failing_item_moved_to_pending_review_without_a_reason_is_refused(self):
+		self._set_gate("Enforce")
+		item = self._work_item("held without a reason", test_verdict="Fail")
+		with self.assertRaises(frappe.ValidationError) as refused:
+			self._move_to_pending_review(item)
+		self.assertIn("A reason is needed", str(refused.exception))
+		self.assertEqual(frappe.db.get_value("Work Item", item.name, "status"), "Open")
+
+	def test_a_reason_made_of_spaces_counts_as_no_reason(self):
+		self._set_gate("Enforce")
+		item = self._work_item("held with spaces", test_verdict="Fail")
+		with self.assertRaises(frappe.ValidationError):
+			self._move_to_pending_review(item, test_gate_reason="   ")
+
+	def test_with_a_reason_the_move_is_saved_and_the_reason_becomes_a_comment(self):
+		self._set_gate("Enforce")
+		item = self._work_item("held with a reason", test_verdict="Fail")
+		self._move_to_pending_review(item, test_gate_reason="The failing criterion is a test data problem.")
+		self.assertEqual(frappe.db.get_value("Work Item", item.name, "status"), "Pending Review")
+		self.assertFalse(frappe.db.get_value("Work Item", item.name, "test_gate_reason"))
+		expected = "Test gate (enforce): moved to Pending Review by hand. Reason: The failing criterion is a test data problem."
+		self.assertTrue(any(expected in comment for comment in self._comments(item)))
+
+	def test_the_reason_is_escaped_in_the_comment(self):
+		self._set_gate("Enforce")
+		item = self._work_item("held with markup", test_verdict="Fail")
+		self._move_to_pending_review(item, test_gate_reason="<script>x</script>")
+		comments = self._comments(item)
+		self.assertTrue(any("&lt;script&gt;x&lt;/script&gt;" in comment for comment in comments))
+		self.assertFalse(any("<script>" in comment for comment in comments))
+
+	def test_a_move_through_workflow_state_alone_is_held_too(self):
+		self._set_gate("Enforce")
+		item = self._work_item("held by workflow state", test_verdict="Fail")
+		item.workflow_state = "Pending Review"
+		with self.assertRaises(frappe.ValidationError):
+			item.save()
+
+	def test_in_observe_and_off_mode_no_reason_is_needed_and_no_comment_is_written(self):
+		for mode in ("Observe", "Off"):
+			self._set_gate(mode)
+			item = self._work_item(f"not held in {mode}", test_verdict="Fail")
+			self._move_to_pending_review(item)
+			self.assertEqual(frappe.db.get_value("Work Item", item.name, "status"), "Pending Review", mode)
+			self.assertEqual(self._comments(item), [], mode)
+
+	def test_a_verdict_that_does_not_hold_needs_no_reason_in_enforce_mode(self):
+		self._set_gate("Enforce")
+		for verdict in ("Pass", "Could not test", "Error", "Not tested", ""):
+			item = self._work_item(f"verdict {verdict or 'blank'}", test_verdict=verdict)
+			self._move_to_pending_review(item)
+			self.assertEqual(frappe.db.get_value("Work Item", item.name, "status"), "Pending Review", verdict)
+
+	def test_a_held_item_can_move_to_a_state_other_than_pending_review_without_a_reason(self):
+		self._set_gate("Enforce")
+		item = self._work_item("held and moved on", test_verdict="Fail")
+		item.status = item.workflow_state = "Changes Requested"
+		item.save()
+		self.assertEqual(frappe.db.get_value("Work Item", item.name, "status"), "Changes Requested")
+
+	def test_editing_an_item_that_is_already_in_pending_review_needs_no_reason(self):
+		self._set_gate("Enforce")
+		item = self._work_item("already there", test_verdict="Fail", status="Pending Review", workflow_state="Pending Review")
+		item.title = f"{TITLE_PREFIX} already there, renamed"
+		item.save()
+		self.assertEqual(frappe.db.get_value("Work Item", item.name, "status"), "Pending Review")
+
+	def test_the_form_is_told_when_the_gate_enforces(self):
+		item = self._work_item("form flag")
+		for mode, expected in (("Enforce", True), ("Observe", False), ("Off", False)):
+			self._set_gate(mode)
+			doc = frappe.get_doc("Work Item", item.name)
+			doc.run_method("onload")
+			self.assertEqual(bool(doc.get_onload("test_gate_enforced")), expected, mode)
+
+	def test_the_gate_reads_observe_when_no_mode_is_set(self):
+		from frappe_agile.frappe_agile.doctype.work_item.work_item import test_gate_mode
+
+		self._set_gate("")
+		self.assertEqual(test_gate_mode(), "Observe")
+
+	# ------------------------------------------------------------------
 	# The field exists and is a real Check
 	# ------------------------------------------------------------------
 
