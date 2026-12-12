@@ -16,6 +16,12 @@ class WorkItem(Document):
 		self._validate_sprint_status()
 		self._validate_orchestrator_target()
 		self._validate_blocked_by()
+		self._mark_not_tested_when_pr_link_is_set()
+
+	def _mark_not_tested_when_pr_link_is_set(self):
+		"""A Work Item with a PR link and no verdict reads Not tested, never blank."""
+		if self.pr_link and not self.test_verdict:
+			self.test_verdict = "Not tested"
 
 
 	def _set_pr_required_from_type(self):

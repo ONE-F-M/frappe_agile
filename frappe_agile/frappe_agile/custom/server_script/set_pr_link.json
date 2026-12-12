@@ -6,5 +6,5 @@
 	"module": "Frappe Agile",
 	"disabled": 0,
 	"allow_guest": 0,
-	"script": "if pr_url:\n    frappe.db.set_value(\"Work Item\", context_docname, \"pr_link\", pr_url)\n"
+	"script": "if pr_url:\n    frappe.db.set_value(\"Work Item\", context_docname, \"pr_link\", pr_url)\n    if not frappe.db.get_value(\"Work Item\", context_docname, \"test_verdict\"):\n        frappe.db.set_value(\"Work Item\", context_docname, \"test_verdict\", \"Not tested\")\n"
 }

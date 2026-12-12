@@ -100,6 +100,19 @@ class TestWorkItem(FrappeTestCase):
 		doc.insert(ignore_permissions=True)
 		return doc
 
+	def test_a_work_item_with_a_pr_link_and_no_verdict_reads_not_tested(self):
+		item = self._work_item("not tested", pr_link="https://github.com/ONE-F-M/one_fm/pull/1")
+		self.assertEqual(item.test_verdict, "Not tested")
+
+	def test_a_work_item_without_a_pr_link_keeps_an_empty_verdict(self):
+		self.assertFalse(self._work_item("no pr").test_verdict)
+
+	def test_an_existing_verdict_is_kept_when_the_pr_link_is_set(self):
+		item = self._work_item("has verdict", test_verdict="Pass")
+		item.pr_link = "https://github.com/ONE-F-M/one_fm/pull/2"
+		item.save()
+		self.assertEqual(item.test_verdict, "Pass")
+
 	# ------------------------------------------------------------------
 	# The field exists and is a real Check
 	# ------------------------------------------------------------------
@@ -283,19 +296,25 @@ class TestWorkItemTesting(FrappeTestCase):
 		start = names.index("testing_section")
 		end = next((i for i in range(start + 1, len(fields)) if fields[i].fieldtype == "Section Break"), len(fields))
 		self.assertEqual(fields[start].label, "Testing")
-		self.assertEqual([f.fieldname for f in fields[start + 1 : end] if f.fieldtype != "Column Break"], ["test_verdict", "test_run"])
-		verdict, run = frappe.get_meta("Work Item").get_field("test_verdict"), frappe.get_meta("Work Item").get_field("test_run")
-		self.assertEqual((verdict.fieldtype, run.fieldtype, run.options), ("Select", "Link", "A2A Task"))
-		self.assertEqual((verdict.read_only, run.read_only), (1, 1))
-		self.assertEqual([o for o in verdict.options.split("\n") if o], ["Pass", "Fail", "Could not test", "Error"])
+		self.assertEqual(
+			[f.fieldname for f in fields[start + 1 : end] if f.fieldtype != "Column Break"],
+			["test_verdict", "test_run", "test_head_sha"],
+		)
+		meta = frappe.get_meta("Work Item")
+		verdict, run, sha = meta.get_field("test_verdict"), meta.get_field("test_run"), meta.get_field("test_head_sha")
+		self.assertEqual((verdict.fieldtype, run.fieldtype, run.options, sha.fieldtype), ("Select", "Link", "A2A Task", "Data"))
+		self.assertEqual((verdict.read_only, run.read_only, sha.read_only), (1, 1, 1))
+		self.assertEqual(
+			[o for o in verdict.options.split("\n") if o], ["Pass", "Fail", "Could not test", "Error", "Not tested"]
+		)
+		self.assertEqual(verdict.in_standard_filter, 1)
 
 	def test_the_testing_section_uses_a_column_break_so_it_stacks_on_a_phone(self):
 		"""Frappe lays a Section Break's columns side by side on a desktop and stacks them below 768px, with no width of their own."""
 		fields = frappe.get_meta("Work Item").fields
 		names = [f.fieldname for f in fields]
-		block = fields[names.index("testing_section") : names.index("test_run") + 1]
-		self.assertEqual([f.fieldtype for f in block], ["Section Break", "Select", "Column Break", "Link"])
-
+		block = fields[names.index("testing_section") : names.index("test_head_sha") + 1]
+		self.assertEqual([f.fieldtype for f in block], ["Section Break", "Select", "Column Break", "Link", "Data"])
 	def test_the_in_testing_workflow_state_exists_after_the_migrate_hook_runs(self):
 		from frappe_agile.setup.workflow import create_workflows
 

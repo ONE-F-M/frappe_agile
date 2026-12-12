@@ -43,6 +43,7 @@
   "test_verdict",
   "column_break_testing",
   "test_run",
+  "test_head_sha",
   "labels_section",
   "labels",
   "planning_prompt_count",
@@ -272,7 +273,8 @@
    "fieldname": "test_verdict",
    "fieldtype": "Select",
    "label": "Test Verdict",
-   "options": "\nPass\nFail\nCould not test\nError",
+   "in_standard_filter": 1,
+   "options": "\nPass\nFail\nCould not test\nError\nNot tested",
    "read_only": 1
   },
   {
@@ -284,6 +286,12 @@
    "fieldtype": "Link",
    "label": "Test Run",
    "options": "A2A Task",
+   "read_only": 1
+  },
+  {
+   "fieldname": "test_head_sha",
+   "fieldtype": "Data",
+   "label": "Tested Commit",
    "read_only": 1
   },
   {
