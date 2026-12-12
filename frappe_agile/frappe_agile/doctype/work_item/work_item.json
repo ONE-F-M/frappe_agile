@@ -39,6 +39,7 @@
   "pr_reviewer_user",
   "column_break_cjav",
   "pr_link",
+  "test_gate_reason",
   "testing_section",
   "test_verdict",
   "column_break_testing",
@@ -253,6 +254,14 @@
    "options": "URL"
   },
   {
+   "fieldname": "test_gate_reason",
+   "fieldtype": "Small Text",
+   "hidden": 1,
+   "label": "Test Gate Reason",
+   "no_copy": 1,
+   "print_hide": 1
+  },
+  {
    "depends_on": "eval:doc.pr_required==1",
    "fieldname": "pr_reviewer_user",
    "fieldtype": "Link",
@@ -396,7 +405,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-11-25 12:00:00.000000",
+ "modified": "2026-12-12 23:40:00.000000",
  "modified_by": "Administrator",
  "module": "Frappe Agile",
  "name": "Work Item",

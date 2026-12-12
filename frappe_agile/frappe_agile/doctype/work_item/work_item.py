@@ -3,7 +3,7 @@
 
 import frappe
 from frappe import _
-from frappe.utils import flt
+from frappe.utils import escape_html, flt
 from frappe.model.document import Document
 from frappe.model.naming import make_autoname
 
@@ -17,11 +17,40 @@ class WorkItem(Document):
 		self._validate_orchestrator_target()
 		self._validate_blocked_by()
 		self._mark_not_tested_when_pr_link_is_set()
+		self._require_a_reason_to_move_a_held_item_to_pending_review()
+
+	def onload(self):
+		self.set_onload("test_gate_enforced", test_gate_mode() == "Enforce")
 
 	def _mark_not_tested_when_pr_link_is_set(self):
 		"""A Work Item with a PR link and no verdict reads Not tested, never blank."""
 		if self.pr_link and not self.test_verdict:
 			self.test_verdict = "Not tested"
+
+	def _require_a_reason_to_move_a_held_item_to_pending_review(self):
+		"""In enforce mode a Work Item with a Fail verdict needs a reason to move to Pending Review."""
+		moving = not self.is_new() and any(
+			self.get(field) == "Pending Review" and self.has_value_changed(field) for field in ("status", "workflow_state")
+		)
+		if not (moving and self.test_verdict == "Fail" and test_gate_mode() == "Enforce"):
+			self.test_gate_reason = ""
+			return
+		reason = (self.test_gate_reason or "").strip()
+		if not reason:
+			frappe.throw(
+				_("A reason is needed to move a Work Item held by the test gate to Pending Review."),
+				title=_("Reason needed"),
+			)
+		self.flags.test_gate_reason = reason
+		self.test_gate_reason = ""
+
+	def _comment_on_a_held_move(self):
+		reason = self.flags.get("test_gate_reason")
+		if reason:
+			self.add_comment(
+				"Comment",
+				_("Test gate (enforce): moved to Pending Review by hand. Reason: {0}").format(escape_html(reason)),
+			)
 
 
 	def _set_pr_required_from_type(self):
@@ -71,6 +100,7 @@ class WorkItem(Document):
 		# Update velocity on affected sprints
 		from frappe_agile.frappe_agile.doctype.sprint.sprint import update_sprint_velocity
 		update_sprint_velocity(self)
+		self._comment_on_a_held_move()
 
 	def on_trash(self):
 		"""Remove this work item from all Sprint child tables then re-calc velocity."""
@@ -213,6 +243,11 @@ class WorkItem(Document):
 # ---------------------------------------------------------------------------
 # Module-level helper called via doc_events in hooks.py
 # ---------------------------------------------------------------------------
+
+
+def test_gate_mode():
+	"""The test gate mode in Frappe Agile Settings: Off, Observe or Enforce. Observe when none is set."""
+	return frappe.db.get_single_value("Frappe Agile Settings", "test_gate_mode") or "Observe"
 
 
 def sync_status_from_workflow(doc, method=None):
