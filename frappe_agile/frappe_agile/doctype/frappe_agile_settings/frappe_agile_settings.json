@@ -4,6 +4,8 @@
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
+  "test_gate_section",
+  "test_gate_mode",
   "github_integration_section",
   "github_webhook_secret",
   "development_team_section",
@@ -16,61 +18,84 @@
  ],
  "fields": [
   {
-   "fieldname": "github_integration_section",
+   "fieldname": "test_gate_section",
    "fieldtype": "Section Break",
-   "label": "GitHub Integration"
+   "label": "Test Gate"
   },
   {
-   "description": "HMAC-SHA256 secret used to verify incoming GitHub webhook payloads. Must match the secret configured in GitHub Organisation / Repository \u2192 Settings \u2192 Webhooks.",
+   "description": "Off: the test verdict is advisory, as before. Observe: a Work Item that would have been held gets a comment and nothing is blocked. Enforce: a Work Item whose verdict is Fail goes to Changes Requested instead of Pending Review.",
+   "fieldname": "test_gate_mode",
+   "fieldtype": "Select",
+   "label": "Test Gate Mode",
+   "options": "Off\nObserve\nEnforce",
+   "default": "Observe",
+   "reqd": 1
+  },
+  {
+   "fieldname": "github_integration_section",
+   "fieldtype": "Section Break",
+   "label": "GitHub Integration",
+   "permlevel": 1
+  },
+  {
+   "description": "HMAC-SHA256 secret used to verify incoming GitHub webhook payloads. Must match the secret configured in GitHub Organisation / Repository → Settings → Webhooks.",
    "fieldname": "github_webhook_secret",
    "fieldtype": "Password",
-   "label": "GitHub Webhook Secret"
+   "label": "GitHub Webhook Secret",
+   "permlevel": 1
   },
   {
    "fieldname": "development_team_section",
    "fieldtype": "Section Break",
-   "label": "Development Team"
+   "label": "Development Team",
+   "permlevel": 1
   },
   {
    "fieldname": "development_team",
    "fieldtype": "Table",
    "label": "Development Team",
-   "options": "Development Team Member"
+   "options": "Development Team Member",
+   "permlevel": 1
   },
   {
    "description": "Used as the Expected Velocity in the Sprint Report per Business Analyst",
    "fieldname": "ba_velocity",
    "fieldtype": "Float",
-   "label": "BA Velocity"
+   "label": "BA Velocity",
+   "permlevel": 1
   },
   {
    "description": "Used as the Expected Velocity for Developers in the Sprint Report per Developer",
    "fieldname": "developer_velocity",
    "fieldtype": "Float",
-   "label": "Developer Velocity"
+   "label": "Developer Velocity",
+   "permlevel": 1
   },
   {
    "description": "Reporter set on the Work Items created when a Technical Research is approved.",
    "fieldname": "research_work_item_reporter",
    "fieldtype": "Link",
    "label": "Research Work Item Reporter",
-   "options": "User"
+   "options": "User",
+   "permlevel": 1
   },
   {
    "fieldname": "roadmap_section",
    "fieldtype": "Section Break",
-   "label": "Roadmap"
+   "label": "Roadmap",
+   "permlevel": 1
   },
   {
    "description": "Optional. The Roadmap backlog lists unsprinted Work Items that are not Epics. Leave blank to use the default statuses, Draft and Open. Name one Work Item status, or several separated by commas, to list those instead.",
    "fieldname": "backlog_status",
    "fieldtype": "Data",
-   "label": "Backlog Status"
+   "label": "Backlog Status",
+   "permlevel": 1
   }
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-04-27 20:19:22.192097",
+ "modified": "2026-12-12 23:00:00.000000",
  "modified_by": "Administrator",
  "module": "Frappe Agile",
  "name": "Frappe Agile Settings",
@@ -84,6 +109,17 @@
    "read": 1,
    "role": "System Manager",
    "share": 1,
+   "write": 1
+  },
+  {
+   "permlevel": 1,
+   "read": 1,
+   "role": "System Manager",
+   "write": 1
+  },
+  {
+   "read": 1,
+   "role": "Process Owner",
    "write": 1
   }
  ],
