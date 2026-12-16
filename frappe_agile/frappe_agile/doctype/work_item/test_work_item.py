@@ -100,6 +100,120 @@ class TestWorkItem(FrappeTestCase):
 		doc.insert(ignore_permissions=True)
 		return doc
 
+	def test_a_work_item_with_a_pr_link_and_no_verdict_reads_not_tested(self):
+		item = self._work_item("not tested", pr_link="https://github.com/ONE-F-M/one_fm/pull/1")
+		self.assertEqual(item.test_verdict, "Not tested")
+
+	def test_a_work_item_without_a_pr_link_keeps_an_empty_verdict(self):
+		self.assertFalse(self._work_item("no pr").test_verdict)
+
+	def test_an_existing_verdict_is_kept_when_the_pr_link_is_set(self):
+		item = self._work_item("has verdict", test_verdict="Pass")
+		item.pr_link = "https://github.com/ONE-F-M/one_fm/pull/2"
+		item.save()
+		self.assertEqual(item.test_verdict, "Pass")
+
+	# ------------------------------------------------------------------
+	# Test gate: in enforce mode a held Work Item needs a reason to move to Pending Review
+	# ------------------------------------------------------------------
+
+	def _set_gate(self, mode):
+		previous = frappe.db.get_single_value("Frappe Agile Settings", "test_gate_mode")
+		frappe.db.set_single_value("Frappe Agile Settings", "test_gate_mode", mode)
+		self.addCleanup(frappe.db.set_single_value, "Frappe Agile Settings", "test_gate_mode", previous or "Observe")
+
+	def _move_to_pending_review(self, item, **fields):
+		item.status = "Pending Review"
+		item.workflow_state = "Pending Review"
+		item.update(fields)
+		item.save()
+		return item
+
+	def _comments(self, item):
+		filters = {"reference_doctype": "Work Item", "reference_name": item.name, "comment_type": "Comment"}
+		return frappe.get_all("Comment", filters, pluck="content")
+
+	def test_in_enforce_mode_a_failing_item_moved_to_pending_review_without_a_reason_is_refused(self):
+		self._set_gate("Enforce")
+		item = self._work_item("held without a reason", test_verdict="Fail")
+		with self.assertRaises(frappe.ValidationError) as refused:
+			self._move_to_pending_review(item)
+		self.assertIn("A reason is needed", str(refused.exception))
+		self.assertEqual(frappe.db.get_value("Work Item", item.name, "status"), "Open")
+
+	def test_a_reason_made_of_spaces_counts_as_no_reason(self):
+		self._set_gate("Enforce")
+		item = self._work_item("held with spaces", test_verdict="Fail")
+		with self.assertRaises(frappe.ValidationError):
+			self._move_to_pending_review(item, test_gate_reason="   ")
+
+	def test_with_a_reason_the_move_is_saved_and_the_reason_becomes_a_comment(self):
+		self._set_gate("Enforce")
+		item = self._work_item("held with a reason", test_verdict="Fail")
+		self._move_to_pending_review(item, test_gate_reason="The failing criterion is a test data problem.")
+		self.assertEqual(frappe.db.get_value("Work Item", item.name, "status"), "Pending Review")
+		self.assertFalse(frappe.db.get_value("Work Item", item.name, "test_gate_reason"))
+		expected = "Test gate (enforce): moved to Pending Review by hand. Reason: The failing criterion is a test data problem."
+		self.assertTrue(any(expected in comment for comment in self._comments(item)))
+
+	def test_the_reason_is_escaped_in_the_comment(self):
+		self._set_gate("Enforce")
+		item = self._work_item("held with markup", test_verdict="Fail")
+		self._move_to_pending_review(item, test_gate_reason="<script>x</script>")
+		comments = self._comments(item)
+		self.assertTrue(any("&lt;script&gt;x&lt;/script&gt;" in comment for comment in comments))
+		self.assertFalse(any("<script>" in comment for comment in comments))
+
+	def test_a_move_through_workflow_state_alone_is_held_too(self):
+		self._set_gate("Enforce")
+		item = self._work_item("held by workflow state", test_verdict="Fail")
+		item.workflow_state = "Pending Review"
+		with self.assertRaises(frappe.ValidationError):
+			item.save()
+
+	def test_in_observe_and_off_mode_no_reason_is_needed_and_no_comment_is_written(self):
+		for mode in ("Observe", "Off"):
+			self._set_gate(mode)
+			item = self._work_item(f"not held in {mode}", test_verdict="Fail")
+			self._move_to_pending_review(item)
+			self.assertEqual(frappe.db.get_value("Work Item", item.name, "status"), "Pending Review", mode)
+			self.assertEqual(self._comments(item), [], mode)
+
+	def test_a_verdict_that_does_not_hold_needs_no_reason_in_enforce_mode(self):
+		self._set_gate("Enforce")
+		for verdict in ("Pass", "Could not test", "Error", "Not tested", ""):
+			item = self._work_item(f"verdict {verdict or 'blank'}", test_verdict=verdict)
+			self._move_to_pending_review(item)
+			self.assertEqual(frappe.db.get_value("Work Item", item.name, "status"), "Pending Review", verdict)
+
+	def test_a_held_item_can_move_to_a_state_other_than_pending_review_without_a_reason(self):
+		self._set_gate("Enforce")
+		item = self._work_item("held and moved on", test_verdict="Fail")
+		item.status = item.workflow_state = "Changes Requested"
+		item.save()
+		self.assertEqual(frappe.db.get_value("Work Item", item.name, "status"), "Changes Requested")
+
+	def test_editing_an_item_that_is_already_in_pending_review_needs_no_reason(self):
+		self._set_gate("Enforce")
+		item = self._work_item("already there", test_verdict="Fail", status="Pending Review", workflow_state="Pending Review")
+		item.title = f"{TITLE_PREFIX} already there, renamed"
+		item.save()
+		self.assertEqual(frappe.db.get_value("Work Item", item.name, "status"), "Pending Review")
+
+	def test_the_form_is_told_when_the_gate_enforces(self):
+		item = self._work_item("form flag")
+		for mode, expected in (("Enforce", True), ("Observe", False), ("Off", False)):
+			self._set_gate(mode)
+			doc = frappe.get_doc("Work Item", item.name)
+			doc.run_method("onload")
+			self.assertEqual(bool(doc.get_onload("test_gate_enforced")), expected, mode)
+
+	def test_the_gate_reads_observe_when_no_mode_is_set(self):
+		from frappe_agile.frappe_agile.doctype.work_item.work_item import test_gate_mode
+
+		self._set_gate("")
+		self.assertEqual(test_gate_mode(), "Observe")
+
 	# ------------------------------------------------------------------
 	# The field exists and is a real Check
 	# ------------------------------------------------------------------
@@ -283,19 +397,25 @@ class TestWorkItemTesting(FrappeTestCase):
 		start = names.index("testing_section")
 		end = next((i for i in range(start + 1, len(fields)) if fields[i].fieldtype == "Section Break"), len(fields))
 		self.assertEqual(fields[start].label, "Testing")
-		self.assertEqual([f.fieldname for f in fields[start + 1 : end] if f.fieldtype != "Column Break"], ["test_verdict", "test_run"])
-		verdict, run = frappe.get_meta("Work Item").get_field("test_verdict"), frappe.get_meta("Work Item").get_field("test_run")
-		self.assertEqual((verdict.fieldtype, run.fieldtype, run.options), ("Select", "Link", "A2A Task"))
-		self.assertEqual((verdict.read_only, run.read_only), (1, 1))
-		self.assertEqual([o for o in verdict.options.split("\n") if o], ["Pass", "Fail", "Could not test", "Error"])
+		self.assertEqual(
+			[f.fieldname for f in fields[start + 1 : end] if f.fieldtype != "Column Break"],
+			["test_verdict", "test_run", "test_head_sha"],
+		)
+		meta = frappe.get_meta("Work Item")
+		verdict, run, sha = meta.get_field("test_verdict"), meta.get_field("test_run"), meta.get_field("test_head_sha")
+		self.assertEqual((verdict.fieldtype, run.fieldtype, run.options, sha.fieldtype), ("Select", "Link", "A2A Task", "Data"))
+		self.assertEqual((verdict.read_only, run.read_only, sha.read_only), (1, 1, 1))
+		self.assertEqual(
+			[o for o in verdict.options.split("\n") if o], ["Pass", "Fail", "Could not test", "Error", "Not tested"]
+		)
+		self.assertEqual(verdict.in_standard_filter, 1)
 
 	def test_the_testing_section_uses_a_column_break_so_it_stacks_on_a_phone(self):
 		"""Frappe lays a Section Break's columns side by side on a desktop and stacks them below 768px, with no width of their own."""
 		fields = frappe.get_meta("Work Item").fields
 		names = [f.fieldname for f in fields]
-		block = fields[names.index("testing_section") : names.index("test_run") + 1]
-		self.assertEqual([f.fieldtype for f in block], ["Section Break", "Select", "Column Break", "Link"])
-
+		block = fields[names.index("testing_section") : names.index("test_head_sha") + 1]
+		self.assertEqual([f.fieldtype for f in block], ["Section Break", "Select", "Column Break", "Link", "Data"])
 	def test_the_in_testing_workflow_state_exists_after_the_migrate_hook_runs(self):
 		from frappe_agile.setup.workflow import create_workflows
 
