@@ -781,6 +781,53 @@ class TestSprint(FrappeTestCase):
 		self.assertEqual(next_sprint.stories_brought_forward, 2)
 		self.assertEqual(flt(next_sprint.points_brought_forward, 1), 8.0)
 
+	def test_carry_forward_does_not_lock_work_items_of_other_sprints(self):
+		"""The carry forward locks the sprint's own Work Items. Without an index on
+		Work Item.sprint that lock covered the whole table and every Work Item
+		save on the site waited for the sprint to finish completing."""
+		import threading
+		from unittest.mock import patch
+
+		from frappe_agile.frappe_agile.doctype.sprint import sprint as sprint_module
+
+		sprint = self._make_sprint(prefix="TEST", status="Active")
+		self._make_work_item("Test WI Lock Scope Carried", sprint.name, story_points=2)
+		other_sprint = self._make_sprint(prefix="ALPHA", status="Draft")
+		elsewhere = self._make_work_item("Test WI Lock Scope Elsewhere", other_sprint.name, story_points=1)
+		frappe.db.commit()
+
+		site, sites_path = frappe.local.site, frappe.local.sites_path
+		outcome = {}
+
+		def edit_elsewhere():
+			frappe.init(site=site, sites_path=sites_path)
+			frappe.connect()
+			try:
+				frappe.db.set_value("Work Item", elsewhere.name, "story_points", 3, update_modified=False)
+				frappe.db.rollback()
+				outcome["done"] = True
+			except Exception as e:
+				outcome["error"] = e
+			finally:
+				frappe.destroy()
+
+		original = sprint_module._recalculate_sprint_velocity
+
+		def while_locks_are_held(sprint_name):
+			# Runs inside handle_incomplete_items, after every lock is taken.
+			thread = threading.Thread(target=edit_elsewhere)
+			thread.start()
+			thread.join(15)
+			outcome["blocked"] = thread.is_alive()
+			return original(sprint_name)
+
+		with patch.object(sprint_module, "_recalculate_sprint_velocity", side_effect=while_locks_are_held):
+			sprint_module.handle_incomplete_items(sprint.name)
+
+		self.assertFalse(outcome.get("blocked"), "a Work Item in another sprint waited on the carry forward")
+		self.assertNotIn("error", outcome, outcome.get("error"))
+		self.assertTrue(outcome.get("done"))
+
 	def test_brought_forward_counts_a_repeated_row_once(self):
 		from frappe_agile.frappe_agile.doctype.sprint.sprint import _recalculate_brought_forward
 
