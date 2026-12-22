@@ -483,6 +483,53 @@ class TestSprintReportProration(FrappeTestCase):
 		# 12 scoped against a 64-point target, not against 80.
 		self.assertEqual(row["percentage_target"], 18.75)
 
+	def _copy_sprint_row(self, sprint, work_item):
+		"""Write a second Sprint Work Item row for *work_item*, as a repeated carry forward did."""
+		row = frappe.get_all(
+			"Sprint Work Item",
+			filters={"parent": sprint, "work_item": work_item},
+			fields=["work_item_type", "title", "status", "story_points", "assignee_user"],
+		)[0]
+		frappe.get_doc(
+			{
+				"doctype": "Sprint Work Item",
+				"parent": sprint,
+				"parentfield": "work_items",
+				"parenttype": "Sprint",
+				"work_item": work_item,
+				"is_brought_forward": 1,
+				**row,
+			}
+		).insert(ignore_permissions=True)
+
+	def test_developer_report_counts_a_repeated_sprint_row_once(self):
+		sprint = self._make_sprint(PERIOD)
+		repeated = self._make_work_item(sprint.name, "repeated", 8, assignee_user=DEV_USER)
+		self._make_work_item(sprint.name, "single", 4, assignee_user=DEV_USER)
+		self._copy_sprint_row(sprint.name, repeated.name)
+		self._copy_sprint_row(sprint.name, repeated.name)
+
+		_columns, rows = developer_report(
+			{"start_date": PERIOD[0], "end_date": PERIOD[1], "sprint": [sprint.name], "developer": DEV_USER}
+		)
+		row = self._row_for(rows, "developer", frappe.db.get_value("User", DEV_USER, "full_name"))
+		self.assertIsNotNone(row, f"no row for {DEV_USER} in {rows}")
+		# 8 + 4, not 8 + 8 + 8 + 4.
+		self.assertEqual(row["points_scoped"], 12.0)
+		self.assertEqual(row["spillover_points"], 12.0)
+		self.assertEqual(row["work_items_assigned"], 2)
+
+	def test_business_analyst_report_counts_a_repeated_sprint_row_once(self):
+		sprint = self._make_sprint(PERIOD)
+		repeated = self._make_work_item(sprint.name, "sm repeated", 10)
+		self._copy_sprint_row(sprint.name, repeated.name)
+
+		_columns, rows = business_analyst_report(
+			{"start_date": PERIOD[0], "end_date": PERIOD[1], "business_analyst": self.sm_employee}
+		)
+		row = self._business_analyst_row(rows)
+		self.assertEqual(row["points_scoped"], 10.0)
+
 	def test_developer_report_reports_only_on_the_development_team(self):
 		"""An assignee who is not on the team is not a developer."""
 		sprint = self._make_sprint(PERIOD)

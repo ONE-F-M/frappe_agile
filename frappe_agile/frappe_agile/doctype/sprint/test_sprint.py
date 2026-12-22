@@ -718,6 +718,186 @@ class TestSprint(FrappeTestCase):
 		self.assertEqual(next_sprint.stories_brought_forward, 1)
 		self.assertEqual(flt(next_sprint.points_brought_forward, 1), 4.0)
 
+	def test_overlapping_carry_forward_writes_each_row_once(self):
+		"""A second request that started before the first one committed must not
+		write the rows again. Repeated clicks on Confirm & Complete did exactly
+		that and left up to six rows per Work Item in the next sprint."""
+		import threading
+
+		from frappe_agile.frappe_agile.doctype.sprint.sprint import handle_incomplete_items
+
+		sprint = self._make_sprint(prefix="TEST", status="Active")
+		next_sprint = self._make_sprint(
+			prefix="TEST",
+			status="Draft",
+			start_date=add_days(sprint.end_date, 1),
+			end_date=add_days(sprint.end_date, 7),
+		)
+		wi1 = self._make_work_item("Test WI Overlap 1", sprint.name, story_points=3)
+		wi2 = self._make_work_item("Test WI Overlap 2", sprint.name, story_points=5)
+		frappe.db.commit()
+
+		site, sites_path = frappe.local.site, frappe.local.sites_path
+		snapshot_taken, first_done = threading.Event(), threading.Event()
+		second = {}
+
+		def second_request():
+			frappe.init(site=site, sites_path=sites_path)
+			frappe.connect()
+			try:
+				frappe.set_user("Administrator")
+				# A request reads before it reaches the method, which fixes its
+				# snapshot while the incomplete items are still in the old sprint.
+				frappe.db.get_value("Work Item", wi1.name, "sprint")
+				snapshot_taken.set()
+				first_done.wait(60)
+				second["target"] = handle_incomplete_items(sprint.name)
+			except Exception as e:
+				second["error"] = e
+				frappe.db.rollback()
+			finally:
+				frappe.destroy()
+
+		thread = threading.Thread(target=second_request)
+		thread.start()
+		self.assertTrue(snapshot_taken.wait(60), "second request never started")
+		try:
+			first_target = handle_incomplete_items(sprint.name)
+		finally:
+			first_done.set()
+			thread.join(120)
+
+		self.assertFalse(thread.is_alive(), "second request did not finish")
+		self.assertNotIn("error", second, second.get("error"))
+		self.assertEqual(first_target, next_sprint.name)
+		# Everything already moved, so the second request has nothing to carry.
+		self.assertIsNone(second.get("target"))
+
+		rows = frappe.get_all(
+			"Sprint Work Item", filters={"parent": next_sprint.name}, pluck="work_item"
+		)
+		self.assertEqual(sorted(rows), sorted([wi1.name, wi2.name]))
+		next_sprint.reload()
+		self.assertEqual(next_sprint.stories_brought_forward, 2)
+		self.assertEqual(flt(next_sprint.points_brought_forward, 1), 8.0)
+
+	def test_carry_forward_does_not_lock_work_items_of_other_sprints(self):
+		"""The carry forward locks the sprint's own Work Items. Without an index on
+		Work Item.sprint that lock covered the whole table and every Work Item
+		save on the site waited for the sprint to finish completing."""
+		import threading
+		from unittest.mock import patch
+
+		from frappe_agile.frappe_agile.doctype.sprint import sprint as sprint_module
+
+		sprint = self._make_sprint(prefix="TEST", status="Active")
+		self._make_work_item("Test WI Lock Scope Carried", sprint.name, story_points=2)
+		other_sprint = self._make_sprint(prefix="ALPHA", status="Draft")
+		elsewhere = self._make_work_item("Test WI Lock Scope Elsewhere", other_sprint.name, story_points=1)
+		frappe.db.commit()
+
+		site, sites_path = frappe.local.site, frappe.local.sites_path
+		outcome = {}
+
+		def edit_elsewhere():
+			frappe.init(site=site, sites_path=sites_path)
+			frappe.connect()
+			try:
+				frappe.db.set_value("Work Item", elsewhere.name, "story_points", 3, update_modified=False)
+				frappe.db.rollback()
+				outcome["done"] = True
+			except Exception as e:
+				outcome["error"] = e
+			finally:
+				frappe.destroy()
+
+		original = sprint_module._recalculate_sprint_velocity
+
+		def while_locks_are_held(sprint_name):
+			# Runs inside handle_incomplete_items, after every lock is taken.
+			thread = threading.Thread(target=edit_elsewhere)
+			thread.start()
+			thread.join(15)
+			outcome["blocked"] = thread.is_alive()
+			return original(sprint_name)
+
+		with patch.object(sprint_module, "_recalculate_sprint_velocity", side_effect=while_locks_are_held):
+			sprint_module.handle_incomplete_items(sprint.name)
+
+		self.assertFalse(outcome.get("blocked"), "a Work Item in another sprint waited on the carry forward")
+		self.assertNotIn("error", outcome, outcome.get("error"))
+		self.assertTrue(outcome.get("done"))
+
+	def test_brought_forward_counts_a_repeated_row_once(self):
+		from frappe_agile.frappe_agile.doctype.sprint.sprint import _recalculate_brought_forward
+
+		sprint = self._make_sprint(prefix="TEST", status="Draft")
+		wi = self._make_work_item("Test WI Repeated BF", sprint.name, story_points=4)
+		self._insert_sprint_row(sprint.name, wi)
+		self._insert_sprint_row(sprint.name, wi)
+
+		_recalculate_brought_forward(sprint.name)
+		sprint.reload()
+		self.assertEqual(sprint.stories_brought_forward, 1)
+		self.assertEqual(flt(sprint.points_brought_forward, 1), 4.0)
+
+	def test_patch_removes_repeated_rows_and_keeps_history(self):
+		from frappe_agile.patches.v1.remove_duplicate_sprint_work_items import execute
+
+		old_sprint = self._make_sprint(prefix="TEST", status="Active")
+		new_sprint = self._make_sprint(
+			prefix="TEST",
+			status="Draft",
+			start_date=add_days(old_sprint.end_date, 1),
+			end_date=add_days(old_sprint.end_date, 7),
+		)
+		wi = self._make_work_item("Test WI Patch Repeated", old_sprint.name, story_points=6)
+		first_row = frappe.db.get_value(
+			"Sprint Work Item", {"parent": old_sprint.name, "work_item": wi.name}, "name"
+		)
+		# History row in the old sprint, then three copies in the next one.
+		for _copy in range(3):
+			self._insert_sprint_row(new_sprint.name, wi)
+		kept_row = frappe.get_all(
+			"Sprint Work Item",
+			filters={"parent": new_sprint.name, "work_item": wi.name},
+			order_by="creation asc, idx asc, name asc",
+			pluck="name",
+		)[0]
+
+		execute()
+
+		self.assertTrue(frappe.db.exists("Sprint Work Item", first_row), "history row was removed")
+		self.assertEqual(
+			frappe.get_all(
+				"Sprint Work Item", filters={"parent": new_sprint.name, "work_item": wi.name}, pluck="name"
+			),
+			[kept_row],
+		)
+		new_sprint.reload()
+		self.assertEqual(new_sprint.stories_brought_forward, 1)
+		self.assertEqual(flt(new_sprint.points_brought_forward, 1), 6.0)
+
+		# Running it again finds nothing to do.
+		execute()
+		self.assertEqual(
+			frappe.db.count("Sprint Work Item", {"parent": new_sprint.name, "work_item": wi.name}), 1
+		)
+
+	def _insert_sprint_row(self, sprint_name, wi):
+		frappe.get_doc({
+			"doctype": "Sprint Work Item",
+			"parent": sprint_name,
+			"parentfield": "work_items",
+			"parenttype": "Sprint",
+			"work_item": wi.name,
+			"work_item_type": wi.work_item_type,
+			"title": wi.title,
+			"status": wi.status,
+			"story_points": wi.story_points,
+			"is_brought_forward": 1,
+		}).insert(ignore_permissions=True)
+
 	def tearDown(self):
 		# Explicit cleanup for data committed by handle_incomplete_items
 		self._cleanup_test_data()

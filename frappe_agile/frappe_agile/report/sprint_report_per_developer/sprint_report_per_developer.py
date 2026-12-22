@@ -118,8 +118,15 @@ def get_data(filters):
 	dev_sprint_data = {}
 	# developer -> { sprint -> work items they created there, whoever is assigned }
 	created_in_sprint = {}
+	# A sprint can hold more than one row for the same Work Item (a repeated
+	# carry forward wrote the rows again); its points count once.
+	counted = set()
 
 	for wi in work_items:
+		if (wi.sprint, wi.work_item) in counted:
+			continue
+		counted.add((wi.sprint, wi.work_item))
+
 		if wi.owner in selected_developers:
 			created_in_sprint.setdefault(wi.owner, {}).setdefault(wi.sprint, set()).add(wi.work_item)
 

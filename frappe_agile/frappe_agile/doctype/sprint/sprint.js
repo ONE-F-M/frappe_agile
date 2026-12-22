@@ -59,6 +59,7 @@ frappe.ui.form.on("Sprint", {
 								frappe.call({
 									method: "frappe_agile.frappe_agile.doctype.sprint.sprint.get_or_create_target_sprint",
 									args: { sprint_name: frm.doc.name },
+									freeze: true,
 									callback: function(r) {
 										_trigger_save(frm, r.message);
 									}
@@ -86,15 +87,23 @@ frappe.ui.form.on("Sprint", {
 							],
 							primary_action_label: __("Confirm & Complete"),
 							primary_action: function (values) {
+								// One carry forward per click: repeated clicks used to send
+								// overlapping calls, each writing the rows into the next sprint again.
+								d.get_primary_btn().prop("disabled", true);
 								frappe.call({
 									method: "frappe_agile.frappe_agile.doctype.sprint.sprint.handle_incomplete_items",
 									args: {
 										sprint: frm.doc.name,
 										action: values.move_to
 									},
+									freeze: true,
+									freeze_message: __("Moving incomplete work items..."),
 									callback: function (r) {
 										d.hide();
 										_trigger_save(frm, r.message);
+									},
+									error: function () {
+										d.get_primary_btn().prop("disabled", false);
 									}
 								});
 							}
