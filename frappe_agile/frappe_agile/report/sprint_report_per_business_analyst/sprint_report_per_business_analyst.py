@@ -231,6 +231,7 @@ def get_sprint_points(sprint_names):
 		frappe.qb.from_(SprintItem)
 		.select(
 			SprintItem.parent.as_("sprint"),
+			SprintItem.work_item,
 			SprintItem.story_points,
 			SprintItem.status,
 		)
@@ -238,10 +239,14 @@ def get_sprint_points(sprint_names):
 		.where(SprintItem.work_item_type.isin(list(SCOPED_WORK_ITEM_TYPES)))
 	).run(as_dict=True)
 
+	# A sprint can hold more than one row for the same Work Item (a repeated
+	# carry forward wrote the rows again); its points count once.
+	counted = set()
 	for row in rows:
 		sprint = points.get(row.sprint)
-		if sprint is None:
+		if sprint is None or (row.sprint, row.work_item) in counted:
 			continue
+		counted.add((row.sprint, row.work_item))
 		story_points = flt(row.story_points)
 		# Everything in the sprint was scoped; where it ended up decides the rest.
 		sprint["scoped"] += story_points

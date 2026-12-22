@@ -141,6 +141,20 @@ class WorkItem(Document):
 		if not frappe.db.exists("Sprint", sprint_name):
 			return
 
+		# Lock the sprint, then check with a locking read: two overlapping saves
+		# would otherwise both see no row and both append one.
+		frappe.db.get_value("Sprint", sprint_name, "name", for_update=True)
+		SprintItem = frappe.qb.DocType("Sprint Work Item")
+		if (
+			frappe.qb.from_(SprintItem)
+			.select(SprintItem.name)
+			.where(SprintItem.parent == sprint_name)
+			.where(SprintItem.work_item == self.name)
+			.limit(1)
+			.for_update()
+		).run():
+			return
+
 		sprint_doc = frappe.get_doc("Sprint", sprint_name)
 
 		# Clean up any empty rows from the child table first
