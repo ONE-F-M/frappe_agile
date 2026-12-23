@@ -1,6 +1,7 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
+from frappe.query_builder.functions import Coalesce
 from frappe.utils import add_days, cint, flt, getdate
 
 # --- Sprint cadence -------------------------------------------------------
@@ -239,23 +240,18 @@ def _recalculate_brought_forward(sprint_name: str):
 	if not frappe.db.has_column("Sprint", "stories_brought_forward"):
 		return
 
-	from frappe.query_builder import DocType
-	from frappe.query_builder.functions import Coalesce, Count, Sum
-
-	SWI = DocType("Sprint Work Item")
-	result = (
+	SWI = frappe.qb.DocType("Sprint Work Item")
+	rows = (
 		frappe.qb.from_(SWI)
-		.select(
-			Count(SWI.name).as_("stories"),
-			Coalesce(Sum(SWI.story_points), 0).as_("points"),
-		)
+		.select(SWI.work_item, SWI.story_points)
 		.where(SWI.parent == sprint_name)
 		.where(SWI.is_brought_forward == 1)
 	).run(as_dict=True)
 
-	row = result[0] if result else {}
-	stories = cint(row.get("stories", 0))
-	points = flt(row.get("points", 0), 1)
+	# One Work Item counts once, even if the sprint holds more than one row for it
+	points_by_item = {row.work_item: flt(row.story_points) for row in rows}
+	stories = len(points_by_item)
+	points = flt(sum(points_by_item.values()), 1)
 
 	frappe.db.set_value(
 		"Sprint",
@@ -420,16 +416,39 @@ def handle_incomplete_items(sprint: str) -> str | None:
 	otherwise created).
 
 	Returns the target sprint name, or None when there is nothing to carry forward.
+
+	Safe to call more than once for the same sprint. A double click on the
+	completion dialog used to send overlapping calls that each inserted a full
+	set of rows into the target sprint, so one Work Item ended up with up to six
+	Sprint Work Item rows in the same sprint and every report summed them all.
 	"""
+	frappe.has_permission("Sprint", "write", sprint, throw=True)
+
+	# Serialise calls for the same sprint: a second call waits here until the
+	# first has committed, and then finds nothing left to carry forward.
+	frappe.db.get_value("Sprint", sprint, "name", for_update=True)
+
 	# Snapshot the current velocity before any items are moved away.
 	# Normalize with flt() to avoid restoring NULL into a Float field.
 	current_velocity = flt(frappe.db.get_value("Sprint", sprint, "expected_velocity"))
 
-	work_items = frappe.get_all(
-		"Work Item",
-		filters={"sprint": sprint, "workflow_state": ["!=", "Done"]},
-		fields=["name", "work_item_type", "title", "status", "story_points", "assignee_user"],
-	)
+	# A locking read sees what the first call committed. A plain read would
+	# answer from this transaction's older snapshot and still list the items.
+	WorkItem = frappe.qb.DocType("Work Item")
+	work_items = (
+		frappe.qb.from_(WorkItem)
+		.select(
+			WorkItem.name,
+			WorkItem.work_item_type,
+			WorkItem.title,
+			WorkItem.status,
+			WorkItem.story_points,
+			WorkItem.assignee_user,
+		)
+		.where(WorkItem.sprint == sprint)
+		.where(Coalesce(WorkItem.workflow_state, "") != "Done")
+		.for_update()
+	).run(as_dict=True)
 
 	# Nothing incomplete — no next sprint is needed or created
 	if not work_items:
@@ -437,6 +456,8 @@ def handle_incomplete_items(sprint: str) -> str | None:
 
 	# Resolve (reuse or create) the next sprint that will receive the items
 	target_sprint = get_or_create_target_sprint(sprint)
+	# Another sprint may be carrying items into the same target at the same time.
+	frappe.db.get_value("Sprint", target_sprint, "name", for_update=True)
 
 	# --- Capture carried-forward snapshot BEFORE items are moved ---
 	# This permanently records the spill-over on the completing sprint.
@@ -460,13 +481,17 @@ def handle_incomplete_items(sprint: str) -> str | None:
 
 	# Add rows to the target sprint's child table, skipping any work item already
 	# present (the target may be a pre-existing draft).
-	already_present = set(
-		frappe.get_all(
-			"Sprint Work Item",
-			filters={"parent": target_sprint, "work_item": ["in", work_item_names]},
-			pluck="work_item",
-		)
-	)
+	SprintItem = frappe.qb.DocType("Sprint Work Item")
+	already_present = {
+		row.work_item
+		for row in (
+			frappe.qb.from_(SprintItem)
+			.select(SprintItem.work_item)
+			.where(SprintItem.parent == target_sprint)
+			.where(SprintItem.work_item.isin(work_item_names))
+			.for_update()
+		).run(as_dict=True)
+	}
 	# A row that was already planned into the reused sprint still represents work
 	# spilling out of the sprint being closed, so flag it — otherwise the target's
 	# brought-forward totals undercount exactly the items that carried over.
